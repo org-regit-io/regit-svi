@@ -20,7 +20,14 @@ include      = [
     "/tests/**",
     "/benches/**",
     "/examples/**",
-    "/tools/oracle/**",
+    # Explicit oracle source extensions only. A "/tools/oracle/**" glob would
+    # override .gitignore and sweep generated __pycache__ bytecode into the
+    # published archive.
+    "/tools/oracle/*.py",
+    "/tools/oracle/*.md",
+    "/tools/oracle/*.toml",
+    "/tools/oracle/*.txt",
+    "/tools/oracle/*.lock",
     "/Cargo.toml",
     "/Cargo.lock",
     "/README.md",
