@@ -19,7 +19,7 @@
 //! | `v_tilde_t`  | Minimum variance: `v_tilde_t = w_min / t`                  |
 //!
 //! The closed-form maps between Raw and Jump-Wings live in
-//! [`crate::convert`]; this module only defines the struct and its
+//! [`crate::smile::conversion`]; this module only defines the struct and its
 //! accessors.
 //!
 //! # References
@@ -27,37 +27,40 @@
 //! - Gatheral, J. & Jacquier, A., "Arbitrage-free SVI volatility surfaces",
 //!   *Quantitative Finance* 14(1):59-71 (2014), Section 3.2.
 
-use crate::errors::ParamError;
+use crate::error::ParamError;
 
 /// An SVI slice in the Jump-Wings parametrisation, tagged with its maturity.
 ///
 /// All five quantities are maturity-specific; `t` is stored so the slice can
 /// be converted back to the raw parametrisation unambiguously
-/// (see [`crate::convert`]).
+/// (see [`crate::smile::conversion`]).
 ///
 /// # Examples
 ///
 /// ```
-/// use regit_svi::jw::SviJw;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use regit_svi::smile::jump_wings::SviJw;
 ///
-/// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0).unwrap();
-/// assert!((jw.v_t - 0.04).abs() < 1e-15);
-/// assert!((jw.t - 1.0).abs() < 1e-15);
+/// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0)?;
+/// assert!((jw.atm_variance() - 0.04).abs() < 1e-15);
+/// assert!((jw.maturity() - 1.0).abs() < 1e-15);
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SviJw {
     /// ATM variance `v_t = w(0) / t`.
-    pub v_t: f64,
+    pub(crate) v_t: f64,
     /// ATM skew `psi_t = w'(0) / (2*sqrt(w(0)))`.
-    pub psi_t: f64,
+    pub(crate) psi_t: f64,
     /// Left (put) wing slope `p_t = b*(1-rho)/sqrt(w(0))`.
-    pub p_t: f64,
+    pub(crate) p_t: f64,
     /// Right (call) wing slope `c_t = b*(1+rho)/sqrt(w(0))`.
-    pub c_t: f64,
+    pub(crate) c_t: f64,
     /// Minimum variance `v_tilde_t = w_min / t`.
-    pub v_tilde_t: f64,
+    pub(crate) v_tilde_t: f64,
     /// Maturity `t > 0` the slice belongs to.
-    pub t: f64,
+    pub(crate) t: f64,
 }
 
 impl SviJw {
@@ -66,13 +69,15 @@ impl SviJw {
     /// Validation enforces what a JW tuple must satisfy independently of any
     /// raw pre-image: all values finite, `v_t > 0` and `v_tilde_t >= 0`
     /// (variances), `p_t >= 0` and `c_t >= 0` (wing slopes are non-negative),
-    /// and `t > 0`. The further existence condition `|beta| <= 1` is checked
-    /// only when converting to the raw parametrisation — see
-    /// [`crate::convert::jw_to_raw`].
+    /// and `t > 0`. The represented ATM and minimum total variances must be
+    /// finite after multiplication by `t`. The further existence condition
+    /// `|beta| <= 1` is checked only when converting to the raw parametrisation — see
+    /// [`crate::smile::conversion::jw_to_raw`].
     ///
     /// # Errors
     ///
-    /// - [`ParamError::NonFinite`] if any field is `NaN` or infinite.
+    /// - [`ParamError::NonFinite`] if any field or represented total variance
+    ///   is `NaN` or infinite.
     /// - [`ParamError::NonPositiveMaturity`] if `t <= 0`.
     /// - [`ParamError::NegativeTotalVariance`] if `v_t <= 0` or `v_tilde_t < 0`.
     /// - [`ParamError::NegativeSlope`] if `p_t < 0` or `c_t < 0`.
@@ -80,7 +85,7 @@ impl SviJw {
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::jw::SviJw;
+    /// use regit_svi::smile::jump_wings::SviJw;
     ///
     /// assert!(SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0).is_ok());
     /// assert!(SviJw::new(-0.04, 0.0, 0.3, 0.25, 0.0, 1.0).is_err());
@@ -120,6 +125,14 @@ impl SviJw {
         if c_t < 0.0 {
             return Err(ParamError::NegativeSlope { b: c_t });
         }
+        if !(v_t * t).is_finite() {
+            return Err(ParamError::NonFinite { name: "v_t * t" });
+        }
+        if !(v_tilde_t * t).is_finite() {
+            return Err(ParamError::NonFinite {
+                name: "v_tilde_t * t",
+            });
+        }
         Ok(Self {
             v_t,
             psi_t,
@@ -130,18 +143,8 @@ impl SviJw {
         })
     }
 
-    /// Creates a Jump-Wings slice without validation.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use regit_svi::jw::SviJw;
-    ///
-    /// let jw = SviJw::new_unchecked(0.04, -0.1, 0.3, 0.25, 0.035, 1.0);
-    /// assert!((jw.v_t - 0.04).abs() < 1e-15);
-    /// ```
-    #[must_use]
-    pub const fn new_unchecked(
+    #[cfg(test)]
+    pub(crate) const fn new_unchecked(
         v_t: f64,
         psi_t: f64,
         p_t: f64,
@@ -159,6 +162,42 @@ impl SviJw {
         }
     }
 
+    /// Returns ATM variance `v_t`.
+    #[must_use]
+    pub const fn atm_variance(self) -> f64 {
+        self.v_t
+    }
+
+    /// Returns ATM skew `psi_t`.
+    #[must_use]
+    pub const fn atm_skew(self) -> f64 {
+        self.psi_t
+    }
+
+    /// Returns the left-wing slope `p_t`.
+    #[must_use]
+    pub const fn put_wing(self) -> f64 {
+        self.p_t
+    }
+
+    /// Returns the right-wing slope `c_t`.
+    #[must_use]
+    pub const fn call_wing(self) -> f64 {
+        self.c_t
+    }
+
+    /// Returns minimum variance `v_tilde_t`.
+    #[must_use]
+    pub const fn min_variance(self) -> f64 {
+        self.v_tilde_t
+    }
+
+    /// Returns the maturity in years.
+    #[must_use]
+    pub const fn maturity(self) -> f64 {
+        self.t
+    }
+
     /// Re-checks the Jump-Wings domain for an existing slice.
     ///
     /// # Errors
@@ -168,10 +207,13 @@ impl SviJw {
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::jw::SviJw;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use regit_svi::smile::jump_wings::SviJw;
     ///
-    /// let jw = SviJw::new_unchecked(0.04, -0.1, 0.3, 0.25, 0.035, 1.0);
+    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0)?;
     /// assert!(jw.validate().is_ok());
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn validate(&self) -> Result<(), ParamError> {
         Self::new(
@@ -190,10 +232,13 @@ impl SviJw {
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::jw::SviJw;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use regit_svi::smile::jump_wings::SviJw;
     ///
-    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 2.0).unwrap();
+    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 2.0)?;
     /// assert!((jw.atm_total_variance() - 0.08).abs() < 1e-15);
+    /// # Ok(())
+    /// # }
     /// ```
     #[must_use]
     #[inline]
@@ -206,10 +251,13 @@ impl SviJw {
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::jw::SviJw;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use regit_svi::smile::jump_wings::SviJw;
     ///
-    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 2.0).unwrap();
+    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 2.0)?;
     /// assert!((jw.min_total_variance() - 0.07).abs() < 1e-15);
+    /// # Ok(())
+    /// # }
     /// ```
     #[must_use]
     #[inline]
@@ -222,10 +270,13 @@ impl SviJw {
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::jw::SviJw;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use regit_svi::smile::jump_wings::SviJw;
     ///
-    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0).unwrap();
+    /// let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0)?;
     /// assert!((jw.atm_vol() - 0.2).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
     /// ```
     #[must_use]
     #[inline]
@@ -235,6 +286,7 @@ impl SviJw {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)] // Validated fixtures use contextual expectations.
 mod tests {
     use super::*;
 
@@ -288,8 +340,23 @@ mod tests {
     }
 
     #[test]
+    fn new_rejects_overflowed_total_variances() {
+        assert!(matches!(
+            SviJw::new(f64::MAX, 0.0, 0.1, 0.1, 0.0, 2.0),
+            Err(ParamError::NonFinite { name: "v_t * t" })
+        ));
+        assert!(matches!(
+            SviJw::new(1.0, 0.0, 0.1, 0.1, f64::MAX, 2.0),
+            Err(ParamError::NonFinite {
+                name: "v_tilde_t * t"
+            })
+        ));
+    }
+
+    #[test]
     fn accessors() {
-        let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 2.0).unwrap();
+        let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 2.0)
+            .expect("valid test or documentation fixture");
         assert!((jw.atm_total_variance() - 0.08).abs() < 1e-15);
         assert!((jw.min_total_variance() - 0.07).abs() < 1e-15);
         assert!((jw.atm_vol() - 0.2).abs() < 1e-12);
@@ -305,7 +372,8 @@ mod tests {
 
     #[test]
     fn is_copy() {
-        let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0).unwrap();
+        let jw = SviJw::new(0.04, -0.1, 0.3, 0.25, 0.035, 1.0)
+            .expect("valid test or documentation fixture");
         let copy = jw;
         assert_eq!(jw, copy);
     }

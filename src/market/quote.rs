@@ -24,7 +24,7 @@
 //! - Gatheral, J., *The Volatility Surface: A Practitioner's Guide*,
 //!   Wiley (2006), Chapter 3.
 
-use crate::errors::ParamError;
+use crate::error::ParamError;
 
 /// A single market quote: a log-moneyness, an observed total implied
 /// variance, and a non-negative fitting weight.
@@ -36,27 +36,29 @@ use crate::errors::ParamError;
 ///
 /// # Invariants
 ///
-/// Constructed through [`Quote::new`] (checked) or [`Quote::new_unchecked`]
-/// (caller-asserted), a `Quote` always satisfies `w >= 0`, `weight >= 0`, and
-/// all three fields finite.
+/// Constructed through [`Quote::new`], a `Quote` always satisfies `w >= 0`,
+/// `weight >= 0`, and all three fields finite.
 ///
 /// # Examples
 ///
 /// ```
-/// use regit_svi::types::Quote;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use regit_svi::market::quote::Quote;
 ///
-/// let q = Quote::new(-0.10, 0.0432, 1.0).unwrap();
-/// assert!((q.k + 0.10).abs() < 1e-15);
-/// assert!((q.w - 0.0432).abs() < 1e-15);
+/// let q = Quote::new(-0.10, 0.0432, 1.0)?;
+/// assert!((q.log_moneyness() + 0.10).abs() < 1e-15);
+/// assert!((q.total_variance() - 0.0432).abs() < 1e-15);
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quote {
     /// Log-moneyness `k = ln(K / F)`.
-    pub k: f64,
+    pub(crate) k: f64,
     /// Observed total implied variance `w = sigma_BS^2 * T`.
-    pub w: f64,
+    pub(crate) w: f64,
     /// Non-negative fitting weight (e.g. vega or inverse bid-ask spread).
-    pub weight: f64,
+    pub(crate) weight: f64,
 }
 
 impl Quote {
@@ -71,8 +73,8 @@ impl Quote {
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::types::Quote;
-    /// use regit_svi::errors::ParamError;
+    /// use regit_svi::market::quote::Quote;
+    /// use regit_svi::error::ParamError;
     ///
     /// assert!(Quote::new(0.0, 0.04, 1.0).is_ok());
     /// assert_eq!(
@@ -99,22 +101,27 @@ impl Quote {
         Ok(Self { k, w, weight })
     }
 
-    /// Creates a quote without validation.
-    ///
-    /// The caller asserts `w >= 0`, `weight >= 0`, and all fields finite.
-    /// Used on hot paths where the inputs are already known to be valid.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use regit_svi::types::Quote;
-    ///
-    /// let q = Quote::new_unchecked(0.0, 0.04, 1.0);
-    /// assert!((q.w - 0.04).abs() < 1e-15);
-    /// ```
-    #[must_use]
-    pub const fn new_unchecked(k: f64, w: f64, weight: f64) -> Self {
+    #[cfg(test)]
+    pub(crate) const fn new_unchecked(k: f64, w: f64, weight: f64) -> Self {
         Self { k, w, weight }
+    }
+
+    /// Returns the quote's log-moneyness.
+    #[must_use]
+    pub const fn log_moneyness(self) -> f64 {
+        self.k
+    }
+
+    /// Returns the observed total implied variance.
+    #[must_use]
+    pub const fn total_variance(self) -> f64 {
+        self.w
+    }
+
+    /// Returns the non-negative calibration weight.
+    #[must_use]
+    pub const fn weight(self) -> f64 {
+        self.weight
     }
 
     /// Returns the Black implied volatility implied by this quote at maturity
@@ -122,22 +129,89 @@ impl Quote {
     ///
     /// # Errors
     ///
-    /// Returns [`ParamError::NonPositiveMaturity`] if `t <= 0`.
+    /// Returns [`ParamError::NonPositiveMaturity`] if `t` is non-finite or
+    /// non-positive, and [`ParamError::NonFinite`] if `w / t` cannot produce a
+    /// finite implied volatility.
     ///
     /// # Examples
     ///
     /// ```
-    /// use regit_svi::types::Quote;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use regit_svi::market::quote::Quote;
     ///
-    /// let q = Quote::new(0.0, 0.04, 1.0).unwrap();
-    /// let vol = q.implied_vol(1.0).unwrap();
+    /// let q = Quote::new(0.0, 0.04, 1.0)?;
+    /// let vol = q.implied_vol(1.0)?;
     /// assert!((vol - 0.20).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn implied_vol(&self, t: f64) -> Result<f64, ParamError> {
         if t <= 0.0 || !t.is_finite() {
             return Err(ParamError::NonPositiveMaturity { t });
         }
-        Ok((self.w / t).sqrt())
+        let volatility = (self.w / t).sqrt();
+        if volatility.is_finite() {
+            Ok(volatility)
+        } else {
+            Err(ParamError::NonFinite {
+                name: "implied_volatility",
+            })
+        }
+    }
+}
+
+/// A non-empty quote slice ordered by strictly increasing log-moneyness.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SliceQuotes(Vec<Quote>);
+
+impl SliceQuotes {
+    /// Validates a quote slice without sorting or combining observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParamError::EmptyCollection`] for no quotes and
+    /// [`ParamError::NotStrictlyIncreasing`] for duplicate or unordered strikes.
+    pub fn new(quotes: Vec<Quote>) -> Result<Self, ParamError> {
+        if quotes.is_empty() {
+            return Err(ParamError::EmptyCollection {
+                name: "slice quotes",
+            });
+        }
+        for (index, pair) in quotes.windows(2).enumerate() {
+            if pair[1].k <= pair[0].k {
+                return Err(ParamError::NotStrictlyIncreasing {
+                    name: "log-moneyness",
+                    index: index + 1,
+                    previous: pair[0].k,
+                    value: pair[1].k,
+                });
+            }
+        }
+        Ok(Self(quotes))
+    }
+
+    /// Returns the validated quotes.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Quote] {
+        &self.0
+    }
+
+    /// Returns the number of quotes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Returns whether the slice is empty; validated instances are never empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Consumes the wrapper and returns the quotes.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<Quote> {
+        self.0
     }
 }
 
@@ -150,14 +224,17 @@ impl Quote {
 /// # Examples
 ///
 /// ```
-/// use regit_svi::types::quotes_from_triples;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use regit_svi::market::quote::quotes_from_triples;
 ///
 /// let slice = quotes_from_triples(&[
 ///     (-0.10, 0.0432, 1.0),
 ///     ( 0.00, 0.0400, 1.0),
 ///     ( 0.10, 0.0420, 1.0),
-/// ]).unwrap();
+/// ])?;
 /// assert_eq!(slice.len(), 3);
+/// # Ok(())
+/// # }
 /// ```
 pub fn quotes_from_triples(triples: &[(f64, f64, f64)]) -> Result<Vec<Quote>, ParamError> {
     triples
@@ -166,46 +243,15 @@ pub fn quotes_from_triples(triples: &[(f64, f64, f64)]) -> Result<Vec<Quote>, Pa
         .collect()
 }
 
-/// Converts an implied volatility to a total implied variance: `sigma^2 * t`.
-///
-/// # Examples
-///
-/// ```
-/// use regit_svi::types::total_variance_from_vol;
-///
-/// let w = total_variance_from_vol(0.20, 1.0);
-/// assert!((w - 0.04).abs() < 1e-15);
-/// ```
-#[must_use]
-#[inline]
-pub fn total_variance_from_vol(vol: f64, t: f64) -> f64 {
-    vol * vol * t
-}
-
-/// Converts a log-moneyness `k = ln(K / F)` from a strike and forward.
-///
-/// # Examples
-///
-/// ```
-/// use regit_svi::types::log_moneyness;
-///
-/// let k = log_moneyness(110.0, 100.0);
-/// assert!((k - (110.0_f64 / 100.0).ln()).abs() < 1e-15);
-/// ```
-#[must_use]
-#[inline]
-pub fn log_moneyness(strike: f64, forward: f64) -> f64 {
-    (strike / forward).ln()
-}
-
 #[cfg(test)]
+#[allow(clippy::expect_used)] // Validated fixtures use contextual expectations.
 mod tests {
     use super::*;
-    use crate::errors::ParamError;
+    use crate::error::ParamError;
 
     #[test]
     fn quote_new_valid() {
-        let q = Quote::new(-0.1, 0.0432, 2.0).unwrap();
+        let q = Quote::new(-0.1, 0.0432, 2.0).expect("valid test or documentation fixture");
         assert!((q.k + 0.1).abs() < 1e-15);
         assert!((q.w - 0.0432).abs() < 1e-15);
         assert!((q.weight - 2.0).abs() < 1e-15);
@@ -251,14 +297,16 @@ mod tests {
 
     #[test]
     fn quote_implied_vol_roundtrip() {
-        let q = Quote::new(0.0, 0.09, 1.0).unwrap();
-        let vol = q.implied_vol(1.0).unwrap();
+        let q = Quote::new(0.0, 0.09, 1.0).expect("valid test or documentation fixture");
+        let vol = q
+            .implied_vol(1.0)
+            .expect("valid test or documentation fixture");
         assert!((vol - 0.30).abs() < 1e-12);
     }
 
     #[test]
     fn quote_implied_vol_rejects_bad_maturity() {
-        let q = Quote::new(0.0, 0.04, 1.0).unwrap();
+        let q = Quote::new(0.0, 0.04, 1.0).expect("valid test or documentation fixture");
         assert!(matches!(
             q.implied_vol(0.0),
             Err(ParamError::NonPositiveMaturity { .. })
@@ -270,8 +318,15 @@ mod tests {
     }
 
     #[test]
+    fn quote_implied_vol_rejects_non_finite_result() {
+        let quote = Quote::new(0.0, f64::MAX, 1.0).expect("valid finite quote");
+        assert!(quote.implied_vol(f64::MIN_POSITIVE).is_err());
+    }
+
+    #[test]
     fn quotes_from_triples_builds_slice() {
-        let slice = quotes_from_triples(&[(-0.1, 0.05, 1.0), (0.1, 0.05, 1.0)]).unwrap();
+        let slice = quotes_from_triples(&[(-0.1, 0.05, 1.0), (0.1, 0.05, 1.0)])
+            .expect("valid test or documentation fixture");
         assert_eq!(slice.len(), 2);
     }
 
@@ -282,18 +337,8 @@ mod tests {
     }
 
     #[test]
-    fn total_variance_from_vol_works() {
-        assert!((total_variance_from_vol(0.20, 2.0) - 0.08).abs() < 1e-15);
-    }
-
-    #[test]
-    fn log_moneyness_atm_is_zero() {
-        assert!(log_moneyness(100.0, 100.0).abs() < 1e-15);
-    }
-
-    #[test]
     fn quote_is_copy() {
-        let q = Quote::new(0.0, 0.04, 1.0).unwrap();
+        let q = Quote::new(0.0, 0.04, 1.0).expect("valid test or documentation fixture");
         let copy = q;
         assert_eq!(q, copy);
     }

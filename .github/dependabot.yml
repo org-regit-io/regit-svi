@@ -1,3 +1,6 @@
+# Copyright 2026 Regit.io — Nicolas Koenig
+# SPDX-License-Identifier: Apache-2.0
+
 version: 2
 updates:
   # Keep GitHub Actions pinned in the workflows current.
@@ -9,7 +12,8 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # Dev and build dependencies (the crate carries no runtime deps by design).
+  # Audit and update the development graph. The published library has no
+  # normal or build dependencies.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:

@@ -1,3 +1,6 @@
+# Copyright 2026 Regit.io — Nicolas Koenig
+# SPDX-License-Identifier: Apache-2.0
+
 name: CI
 
 on:
@@ -26,20 +29,84 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install pinned independent oracle
+        run: |
+          python3 -m venv .oracle-venv
+          .oracle-venv/bin/python -m pip install --require-hashes -r tools/oracle/requirements.lock
+          .oracle-venv/bin/python -m pip install -r tools/oracle/requirements-dev.txt
+
+      - name: Verify independent oracle and its sources
+        run: |
+          .oracle-venv/bin/python tools/oracle/check.py
+          .oracle-venv/bin/python -m unittest discover -s tools/oracle -p 'test_*.py'
+          .oracle-venv/bin/ruff check --config tools/oracle/pyproject.toml tools/oracle
+          .oracle-venv/bin/ruff format --check --config tools/oracle/pyproject.toml tools/oracle
+
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Clippy (all targets)
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (all targets and features)
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test
+        run: cargo test --all-targets --locked
 
-      - name: Doc
-        run: cargo doc --no-deps
+      - name: Doctest
+        run: cargo test --doc --locked
 
-      - name: Deny
+      - name: Normal and build dependency graph is empty
+        run: test "$(cargo tree --edges normal,build --prefix none | wc -l)" -eq 1
+
+      - name: Audit full dependency graph
         uses: EmbarkStudios/cargo-deny-action@v2
+
+      - name: Rustdoc coverage and links
+        env:
+          RUSTDOCFLAGS: >-
+            -D warnings
+            -D missing-docs
+            -D rustdoc::broken-intra-doc-links
+            -D rustdoc::bare-urls
+        run: cargo doc --no-deps --locked
+
+      - name: Package audit
+        run: cargo package --locked --allow-dirty
+
+  stable:
+    name: Stable all-target test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install current stable Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-shear
+        run: cargo +stable install cargo-shear --version 1.13.3 --locked
+
+      - name: Audit dependency usage
+        run: cargo +stable shear --deny-warnings --check-test-targets
+
+      - name: Test every target on stable
+        run: cargo +stable test --all-targets --locked
+
+  msrv:
+    name: Rust 1.85 library check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install MSRV
+        run: rustup toolchain install 1.85.0 --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Criterion 0.8 requires Rust 1.86, so the 1.85 contract covers the
+      # shipped std-only library. Stable exercises every development target.
+      - name: Check shipped library at MSRV
+        run: cargo +1.85.0 check --lib --locked
 
   wasm:
     name: WASM build
@@ -55,7 +122,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build regit-svi for wasm32-unknown-unknown
-        run: cargo build --target wasm32-unknown-unknown --release
+        run: cargo build --lib --target wasm32-unknown-unknown --release --locked
 
       - name: Report artefact size
         run: ls -lh target/wasm32-unknown-unknown/release/ | grep -E '\.(rlib|wasm)' || true

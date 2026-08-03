@@ -1,0 +1,14 @@
+# Copyright 2026 Regit.io — Nicolas Koenig
+# SPDX-License-Identifier: Apache-2.0
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+cache-dir = "target/ruff-cache"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "RUF", "SIM", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

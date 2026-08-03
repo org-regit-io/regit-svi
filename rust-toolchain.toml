@@ -1,3 +1,6 @@
+# Copyright 2026 Regit.io — Nicolas Koenig
+# SPDX-License-Identifier: Apache-2.0
+
 [toolchain]
 channel    = "1.95.0"
 components = ["rustfmt", "clippy"]

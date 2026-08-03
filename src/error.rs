@@ -13,7 +13,7 @@
 //! - [`ConvertError`] — a parametrisation conversion has no valid pre-image.
 //! - [`CalibrationError`] — a calibrator could not produce a usable fit.
 
-use core::fmt;
+use core::{convert::Infallible, fmt};
 
 // ─── Parametrisation errors ──────────────────────────────────────────────────
 
@@ -27,13 +27,18 @@ use core::fmt;
 /// # Examples
 ///
 /// ```
-/// use regit_svi::errors::ParamError;
+/// use regit_svi::error::ParamError;
 ///
 /// let err = ParamError::NegativeSlope { b: -0.1 };
 /// assert_eq!(format!("{err}"), "raw SVI slope b must be non-negative, got -0.1");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParamError {
+    /// A collection that must contain at least one observation was empty.
+    EmptyCollection {
+        /// Name of the empty collection.
+        name: &'static str,
+    },
     /// Raw SVI slope `b` is negative.
     NegativeSlope {
         /// The offending value of `b`.
@@ -89,11 +94,32 @@ pub enum ParamError {
         /// Human-readable name of the offending input.
         name: &'static str,
     },
+    /// Values expected in strictly increasing order were unordered or duplicated.
+    NotStrictlyIncreasing {
+        /// Name of the coordinate.
+        name: &'static str,
+        /// Index of the offending value.
+        index: usize,
+        /// Previous value.
+        previous: f64,
+        /// Offending value.
+        value: f64,
+    },
+    /// An ATM total-variance term structure decreased with maturity.
+    DecreasingAtmVariance {
+        /// Index of the offending knot.
+        index: usize,
+        /// Previous ATM total variance.
+        previous: f64,
+        /// Offending ATM total variance.
+        value: f64,
+    },
 }
 
 impl fmt::Display for ParamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::EmptyCollection { name } => write!(f, "{name} must not be empty"),
             Self::NegativeSlope { b } => {
                 write!(f, "raw SVI slope b must be non-negative, got {b}")
             }
@@ -127,11 +153,34 @@ impl fmt::Display for ParamError {
             Self::NonFinite { name } => {
                 write!(f, "input {name} must be a finite number")
             }
+            Self::NotStrictlyIncreasing {
+                name,
+                index,
+                previous,
+                value,
+            } => write!(
+                f,
+                "{name} must be strictly increasing; index {index} has {value} after {previous}"
+            ),
+            Self::DecreasingAtmVariance {
+                index,
+                previous,
+                value,
+            } => write!(
+                f,
+                "ATM total variance must be non-decreasing; index {index} has {value} after {previous}"
+            ),
         }
     }
 }
 
 impl std::error::Error for ParamError {}
+
+impl From<Infallible> for ParamError {
+    fn from(value: Infallible) -> Self {
+        match value {}
+    }
+}
 
 // ─── Conversion errors ───────────────────────────────────────────────────────
 
@@ -144,7 +193,7 @@ impl std::error::Error for ParamError {}
 /// # Examples
 ///
 /// ```
-/// use regit_svi::errors::ConvertError;
+/// use regit_svi::error::ConvertError;
 ///
 /// let err = ConvertError::JwHasNoRawPreimage { beta: 1.4 };
 /// let msg = format!("{err}");
@@ -230,22 +279,15 @@ impl From<ParamError> for ConvertError {
 /// # Examples
 ///
 /// ```
-/// use regit_svi::errors::CalibrationError;
+/// use regit_svi::error::CalibrationError;
 ///
-/// let err = CalibrationError::TooFewQuotes { got: 2, need: 5 };
+/// let err = CalibrationError::InsufficientEffectiveQuotes { usable: 2, distinct: 2, need: 5 };
 /// let msg = format!("{err}");
 /// assert!(msg.contains("2"));
 /// assert!(msg.contains("5"));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CalibrationError {
-    /// Fewer quotes were supplied than the model has free parameters.
-    TooFewQuotes {
-        /// Number of quotes supplied.
-        got: usize,
-        /// Minimum number of quotes required.
-        need: usize,
-    },
     /// The supplied quote set is empty.
     EmptyQuotes,
     /// The outer optimiser reached its iteration cap without converging.
@@ -257,6 +299,37 @@ pub enum CalibrationError {
     },
     /// All fitting weights are zero, so the objective is identically zero.
     AllWeightsZero,
+    /// Too few usable or sufficiently distinct positive-weight observations.
+    InsufficientEffectiveQuotes {
+        /// Number of positive-weight observations.
+        usable: usize,
+        /// Number of sufficiently distinct strikes.
+        distinct: usize,
+        /// Required minimum for both counts.
+        need: usize,
+    },
+    /// Too few distinct positive ATM-variance levels identify the requested
+    /// surface family.
+    InsufficientThetaLevels {
+        /// Number of distinct positive theta levels supplied.
+        got: usize,
+        /// Minimum number required by the surface family.
+        need: usize,
+    },
+    /// A calibration control lies outside its supported domain.
+    InvalidConfig {
+        /// Name of the invalid control.
+        field: &'static str,
+        /// Offending value.
+        value: f64,
+    },
+    /// A constrained search ended without a model satisfying a hard condition.
+    Infeasible {
+        /// Failed feasibility condition.
+        condition: &'static str,
+        /// Signed condition margin when available.
+        margin: f64,
+    },
     /// A parameter error surfaced while assembling the calibrated slice.
     Param(ParamError),
 }
@@ -264,12 +337,6 @@ pub enum CalibrationError {
 impl fmt::Display for CalibrationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooFewQuotes { got, need } => {
-                write!(
-                    f,
-                    "too few quotes for calibration: got {got}, need at least {need}"
-                )
-            }
             Self::EmptyQuotes => write!(f, "quote set is empty"),
             Self::DidNotConverge {
                 iterations,
@@ -281,6 +348,27 @@ impl fmt::Display for CalibrationError {
                 )
             }
             Self::AllWeightsZero => write!(f, "all fitting weights are zero"),
+            Self::InsufficientEffectiveQuotes {
+                usable,
+                distinct,
+                need,
+            } => write!(
+                f,
+                "insufficient effective quotes: {usable} positive-weight, {distinct} distinct, need {need}"
+            ),
+            Self::InsufficientThetaLevels { got, need } => write!(
+                f,
+                "insufficient distinct ATM-variance levels: got {got}, need at least {need}"
+            ),
+            Self::InvalidConfig { field, value } => {
+                write!(f, "invalid calibration control {field} = {value}")
+            }
+            Self::Infeasible { condition, margin } => {
+                write!(
+                    f,
+                    "constrained calibration failed {condition}, margin = {margin}"
+                )
+            }
             Self::Param(e) => write!(f, "calibrated slice is invalid: {e}"),
         }
     }
@@ -302,6 +390,7 @@ impl From<ParamError> for CalibrationError {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)] // Validated fixtures use contextual expectations.
 mod tests {
     use super::*;
 
@@ -392,7 +481,11 @@ mod tests {
 
     #[test]
     fn calibration_error_display() {
-        let err = CalibrationError::TooFewQuotes { got: 2, need: 5 };
+        let err = CalibrationError::InsufficientEffectiveQuotes {
+            usable: 2,
+            distinct: 2,
+            need: 5,
+        };
         let msg = format!("{err}");
         assert!(msg.contains('2') && msg.contains('5'));
         assert!(format!("{}", CalibrationError::EmptyQuotes).contains("empty"));

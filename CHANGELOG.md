@@ -8,6 +8,124 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [2.0.0] — 2026-08-03
+
+### Added
+
+- Evidence-aware arbitrage results: ArbitrageAssessment now separates status
+  from AnalyticNecessaryAndSufficient, AnalyticNecessary,
+  AnalyticSufficient, NumericalSearch, and NumericalScan evidence.
+- Bounded `ScanEvidence` records caller-requested and effective domains,
+  requested/evaluated sample counts, classification tolerance, and optional
+  root/bracket/residual/evaluation/termination evidence for attempted
+  refinement. Surface aggregation adds represented/total work counts and the
+  status-prioritized, normalized-margin-selected scan retaining per-scan
+  evidence.
+- A theorem-guided Raw assessment using the Martini–Mingone normalization,
+  Fukasawa interval, bracketed G2 roots, and a recorded dyadic search for
+  sigma_star. Regular passing results are explicitly numerical-search
+  evidence; isolated-zero and failed necessary conditions retain analytic
+  classifications.
+- Validated market types for maturity, log-moneyness, and total variance, plus
+  strike/forward conversion helpers.
+- Validated SliceCalibrationConfig and SurfaceCalibrationConfig, including
+  explicit constrained/best-effort and deterministic multi/single-start
+  policies.
+- Inspectable CalibrationReport and SurfaceCalibrationReport values with
+  attempted/selected starts, optimizer termination and work counts, residual
+  diagnostics, parameterization/repair policy, recomputed domain/feasibility
+  margins, and arbitrage evidence. Raw quasi-explicit reports also record the
+  selected normalized-design condition estimate.
+- A high-precision mpmath oracle with decimal-string inputs, hash-pinned
+  correctness dependency, independent Python tests, and committed adversarial
+  fixtures.
+- Published-source and adversarial integration suites, including strict
+  boundary, isolated-zero, density-moment, ill-conditioned calibration, and
+  deterministic generated cases.
+- Final release-candidate verification baseline: 186 inline unit tests, 32
+  main integration tests, 1 oracle integration test, 7 published-source
+  integration tests, and 69 rustdoc examples.
+- CONTRIBUTING.md, BENCHMARKS.md, CODE_OF_CONDUCT.md, migration guidance, and
+  pull-request/issue templates.
+
+### Changed
+
+- Reorganized the public API by domain: smile, surface, no_arb, market,
+  calibration, density, and error.
+- Made model fields private and removed public unchecked constructors. Public
+  values are created through validating constructors and read through named
+  accessors.
+- Renamed Phi::power_law to Phi::modified_power_law to identify the exact
+  Gatheral–Jacquier family.
+- Replaced boolean no-arbitrage claims with status-plus-evidence assessments.
+  Bounded scans report observations on exactly their stated effective domains;
+  their evidence records a scale-aware tolerance and only a sample below its
+  negative tolerance is classified as a violation.
+- Tightened Raw tail semantics: the right call boundary is strict, the left
+  density-factor bound is non-strict, and unit continuous mass requires the
+  separate strict left condition.
+- Replaced the cancellation-prone Jump-Wings inverse with the stable A/beta
+  form and typed rejection of flat, boundary-wing, vertex-at-ATM, and other
+  non-identifiable tuples.
+- Changed slice calibration to validate effective quote count and strike
+  distinctness, preserve optimizer termination, recompute diagnostics from the
+  final constructed model, and independently reassess feasibility.
+- Changed SSVI calibration from penalty-only constraints to parameter maps
+  inside the supported families' global sufficient butterfly envelopes.
+- Added explicit surface-identifiability validation: Heston-like fits require
+  two effective distinct-strike observations; modified-power-law fits require
+  three plus two distinct ATM-variance levels.
+- Surface and term-structure constructors now preserve caller order and reject
+  non-increasing maturity or decreasing ATM variance. Slice-backed construction
+  validates ATM order only; it does not claim global Raw calendar freedom.
+- Density documentation now distinguishes log-strike density from strike
+  density. DensityReport records its domain, fine-grid panel count, and a
+  nested-Simpson Richardson quadrature estimate, which excludes tail
+  truncation error. Its violation flag now requires sampled `g` negativity
+  beyond the scale-aware evaluation band.
+- Expanded MATH.md into the normative formula, algorithm, evidence, and
+  source-to-test traceability specification.
+- Set the library MSRV to Rust 1.85 while running all development targets on
+  stable because Criterion 0.8 requires Rust 1.86 or newer.
+- Split CI checks for the empty normal/build dependency graph, full
+  development dependency audit, cargo-shear, strict rustdoc, MSRV, WASM,
+  oracle verification, and package contents.
+
+### Removed
+
+- The 1.x flat modules raw, jw, convert, ssvi, arbitrage, errors, types, math,
+  and surface from the public module layout.
+- Public new_unchecked constructors and direct mutable model-state access.
+- Boolean helpers whose names implied a stronger global conclusion than their
+  supporting theorem or bounded scan.
+- The coarse `CalibrationError::TooFewQuotes` variant; calibrators now report
+  effective usable/distinct counts or insufficient ATM-variance levels.
+- Any implication that optimizer convergence, a low RMSE, high precision, or a
+  clean finite grid is by itself an arbitrage certificate.
+
+### Fixed
+
+- Raw/JW inverse handling for beta=0, minimum-at-ATM, and flat-wing
+  degeneracies.
+- Heston-like phi cancellation near lambda theta=0 via a series through the
+  fourth power and exp_m1 evaluation outside the series neighborhood.
+- Strict right-wing equality handling and isolated zero-variance
+  classification.
+- Calibration iteration-limit reporting and zero-weight/effectively duplicate
+  quote handling.
+
+### Dependency contract
+
+- The shipped library has zero normal and build dependencies.
+- approx, proptest, and Criterion are development-only Cargo dependencies.
+- mpmath and Ruff belong only to the external oracle environment and cannot
+  enter the Rust library or its runtime graph.
+
+See [MIGRATION.md](MIGRATION.md) for executable before/after guidance and
+[MATH.md](MATH.md) for exact theorem and numerical-evidence boundaries.
+
 ## [1.0.1] — 2026-07-13
 
 ### Changed
@@ -142,5 +260,7 @@ runtime dependencies and compiles cleanly to `wasm32-unknown-unknown`.
   target added to `Cargo.toml`; `deny.toml` licence allow-list extended to
   cover the permissive dev-dependency tree
 
+[2.0.0]: https://github.com/org-regit-io/regit-svi/releases/tag/v2.0.0
 [1.0.1]: https://github.com/org-regit-io/regit-svi/releases/tag/v1.0.1
 [1.0.0]: https://github.com/org-regit-io/regit-svi/releases/tag/v1.0.0
+[Unreleased]: https://github.com/org-regit-io/regit-svi/compare/v2.0.0...HEAD
