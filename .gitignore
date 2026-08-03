@@ -1,11 +1,17 @@
+# Copyright 2026 Regit.io — Nicolas Koenig
+# SPDX-License-Identifier: Apache-2.0
+
 # Rust build output
 /target/
 *.o
 *.so
 *.dylib
 
-# Lockfile — this is a library crate; the lockfile is not committed.
-Cargo.lock
+# Local Python oracle environments and interpreter/tool caches
+/.oracle-venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
 
 # Editor / IDE
 *.swp
@@ -19,9 +25,6 @@ Cargo.lock
 .DS_Store
 Thumbs.db
 Desktop.ini
-
-# Internal docs, methodology, planning — never published to the public repo.
-/doc/
 
 # Logs / coverage
 *.log

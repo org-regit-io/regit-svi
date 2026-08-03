@@ -1,0 +1,3 @@
+# Copyright 2026 Regit.io — Nicolas Koenig
+# SPDX-License-Identifier: Apache-2.0
+ruff==0.15.22
