@@ -59,7 +59,7 @@ unsafe_code = "forbid"
 # tools below are confined to tests and benchmarks.
 
 [dev-dependencies]
-approx = "0.5"
+approx = "0.7"
 proptest = "1"
 criterion = { version = "0.8", features = ["html_reports"] }
 
